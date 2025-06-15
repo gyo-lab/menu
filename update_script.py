@@ -114,7 +114,7 @@ def convert_pdf_to_jpg():
     if images:
         images[0].save(JPG_SAVE_PATH, "JPEG")   # 첫 페이지를 JPG로 저장
 
-def upload_to_github(file_path, repo_name="gyo-lab/menu", branch="main"):
+def upload_to_github(file_paths, repo_name="gyo-lab/menu", branch="main"):
     """GitHub에 파일 업로드"""
     token = os.environ.get("GITHUB_TOKEN")
     if not token:
@@ -122,24 +122,22 @@ def upload_to_github(file_path, repo_name="gyo-lab/menu", branch="main"):
 
     g = Github(token)
     repo = g.get_repo(repo_name)
-
-    with open(file_path, "rb") as file:
-        content = file.read()
-        
-    file_name = os.path.basename(file_path)
-    print(f"업로드할 파일 이름: {file_name}")
+    
+    commit_message = "Update weekly menu files"
+ 
     try:
-        # 기존 파일 확인
-        existing_file = repo.get_contents(file_name, ref=branch)
-        print(f"기존 파일 발견: {existing_file.path}, 파일 업데이트 중...")
-        # 기존 파일 업데이트
-        repo.update_file(existing_file.path, "Update weekly menu", content, existing_file.sha, branch=branch)
-        print(f"파일 업데이트 완료: {file_name}")
-    except UnknownObjectException:
-        print("기존 파일이 없습니다. 새로 생성 중...")
-        # 파일이 없는 경우 새로 생성
-        repo.create_file(file_name, "Add weekly menu", content, branch=branch)
-        print(f"새 파일 생성 완료: {file_name}")
+        for file_path in file_paths:
+            with open(file_path, "rb") as file:
+                content = file.read()
+            file_name = os.path.basename(file_path)
+            try:
+                # 기존 파일 확인 및 업데이트
+                existing_file = repo.get_contents(file_name, ref=branch)
+                repo.update_file(existing_file.path, commit_message, content, existing_file.sha, branch=branch)
+                print(f"파일 업데이트 완료: {file_name}")
+            except UnknownObjectException:
+                repo.create_file(file_name, commit_message, content, branch=branch)
+                print(f"파일 새로 생성 완료: {file_name}")
     except Exception as e:
         print(f"파일 업로드 중 오류 발생: {e}")
 
@@ -215,9 +213,8 @@ def main():
         print(f"최신 PDF URL: {pdf_url}")
         download_pdf(pdf_url)
         convert_pdf_to_jpg()
-        upload_to_github(JPG_SAVE_PATH)
         parse_pdf_to_json(PDF_PATH, OUTPUT_PATH)
-        upload_to_github(OUTPUT_PATH)
+        upload_to_github([JPG_SAVE_PATH, OUTPUT_PATH])
     else:
         print("최신 게시물을 찾을 수 없습니다.")
 
