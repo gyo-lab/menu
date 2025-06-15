@@ -113,33 +113,7 @@ def convert_pdf_to_jpg():
     images = convert_from_path(PDF_PATH)
     if images:
         images[0].save(JPG_SAVE_PATH, "JPEG")   # 첫 페이지를 JPG로 저장
-
-def upload_to_github(file_paths, repo_name="gyo-lab/menu", branch="main"):
-    """GitHub에 파일 업로드"""
-    token = os.environ.get("GITHUB_TOKEN")
-    if not token:
-        raise ValueError("GITHUB_TOKEN 환경 변수가 설정되지 않았습니다.")
-
-    g = Github(token)
-    repo = g.get_repo(repo_name)
-    
-    commit_message = "Update weekly menu files"
- 
-    try:
-        for file_path in file_paths:
-            with open(file_path, "rb") as file:
-                content = file.read()
-            file_name = os.path.basename(file_path)
-            try:
-                # 기존 파일 확인 및 업데이트
-                existing_file = repo.get_contents(file_name, ref=branch)
-                repo.update_file(existing_file.path, commit_message, content, existing_file.sha, branch=branch)
-                print(f"파일 업데이트 완료: {file_name}")
-            except UnknownObjectException:
-                repo.create_file(file_name, commit_message, content, branch=branch)
-                print(f"파일 새로 생성 완료: {file_name}")
-    except Exception as e:
-        print(f"파일 업로드 중 오류 발생: {e}")
+        print(f"JPG 저장 완료: {JPG_SAVE_PATH}")
 
 def clean_menu_text(text):
     """메뉴 텍스트 전처리: 줄바꿈 → 쉼표, 공백 정리, kcal 괄호 처리"""
@@ -196,7 +170,6 @@ def parse_pdf_to_json(pdf_path: str, output_path: str):
                         menu_data[weekday][restaurant]["아침"] = clean_menu_text(breakfast_cell)
                         menu_data[weekday][restaurant]["점심"] = clean_menu_text(lunch_cell)
                         menu_data[weekday][restaurant]["저녁"] = clean_menu_text(dinner_cell)
-
                 except Exception as e:
                     print(f"Error parsing {weekday} - {restaurant}: {e}")
                     menu_data[weekday][restaurant] = {"아침": "", "점심": "", "저녁": ""}
@@ -214,7 +187,6 @@ def main():
         download_pdf(pdf_url)
         convert_pdf_to_jpg()
         parse_pdf_to_json(PDF_PATH, OUTPUT_PATH)
-        upload_to_github([JPG_SAVE_PATH, OUTPUT_PATH])
     else:
         print("최신 게시물을 찾을 수 없습니다.")
 
