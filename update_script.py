@@ -45,7 +45,7 @@ def find_latest_pdf_url():
 
     # 날짜 계산: 수집일 기준 4일 전부터 당일까지
     today = datetime.now()
-    four_days_ago = today - timedelta(days=6)
+    four_days_ago = today - timedelta(days=4)
     print(f"오늘: {today}, 4일 전: {four_days_ago}")
 
     # 게시물 리스트 파싱 (제목, 작성일, 다운로드 컬럼 추출)
@@ -192,4 +192,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
