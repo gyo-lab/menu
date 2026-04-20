@@ -36,11 +36,14 @@ weekday_rows = {
 
 def find_latest_pdf_url():
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Connection": "keep-alive"
     }
 
     ### 운영시 verify=False 삭제
-    response = requests.get(BASE_URL, headers=headers)
+    response = requests.get(BASE_URL, headers=headers, timeout=10)
     soup = BeautifulSoup(response.text, "html.parser")
 
     # 날짜 계산: 수집일 기준 6일 전부터 당일까지
@@ -97,10 +100,13 @@ def find_latest_pdf_url():
 def download_pdf(pdf_url):
     """PDF 파일 다운로드"""
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-        "Referer": BASE_URL  # 요청 출처를 명시
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Connection": "keep-alive",
+        "Referer": BASE_URL,
+        "Accept": "application/pdf,application/octet-stream,*/*"
     }
-    response = requests.get(pdf_url, headers=headers, stream=True)
+    response = requests.get(pdf_url, headers=headers, stream=True, timeout=10)
     if response.status_code == 200:
         with open(PDF_PATH, "wb") as pdf_file:
           pdf_file.write(response.content)
