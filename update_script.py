@@ -1,13 +1,13 @@
 import os
-import requests
-from bs4 import BeautifulSoup
+# import requests
+# from bs4 import BeautifulSoup
 from pdf2image import convert_from_path
-from datetime import datetime, timedelta
+# from datetime import datetime, timedelta
 import pdfplumber
 import json
 import re
-from github import Github
-from github.GithubException import UnknownObjectException
+# from github import Github
+# from github.GithubException import UnknownObjectException
 
 # 설정
 BASE_URL = "https://assembly.go.kr/portal/bbs/B0000054/list.do?pageIndex=1&menuNo=600100&sdate=&edate=&searchDtGbn=c0&pageUnit=10&pageIndex=1&cl1Cd=AN01"
@@ -186,15 +186,13 @@ def parse_pdf_to_json(pdf_path: str, output_path: str):
     print(f"JSON 저장 완료: {output_path}")
 
 def main():
-    """전체 프로세스 실행"""
-    pdf_url = find_latest_pdf_url()
-    if pdf_url:
-        print(f"최신 PDF URL: {pdf_url}")
-        download_pdf(pdf_url)
-        convert_pdf_to_jpg()
-        parse_pdf_to_json(PDF_PATH, OUTPUT_PATH)
-    else:
-        print("최신 게시물을 찾을 수 없습니다.")
+    """PDF는 수동 업로드 전제"""
+    if not os.path.exists(PDF_PATH):
+        print(f"PDF 파일이 존재하지 않습니다: {PDF_PATH}")
+        return
+    print("PDF 파일 확인 완료")
+    convert_pdf_to_jpg()
+    parse_pdf_to_json(PDF_PATH, OUTPUT_PATH)
 
 if __name__ == "__main__":
     main()
