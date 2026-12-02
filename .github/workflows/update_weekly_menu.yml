@@ -2,8 +2,19 @@ name: Update Weekly Menu
 
 on:
   schedule:
-    - cron: '50 14 * * 0'   # 매주 일요일 오후 11시 50분 (UTC 기준 14시 50분)
-  workflow_dispatch:   # 수동 실행
+    - cron: '0 22 * * *'   # 매일 오전 7시 (KST)
+    - cron: '0 12 * * *'   # 매일 오후 9시 (KST)
+  workflow_dispatch:        # Actions 탭에서 수동 실행
+  push:
+    paths:
+      - weekly_menu.pdf     # PDF를 직접 올리면 바로 파싱
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-weekly-menu
+  cancel-in-progress: false
 
 jobs:
   update-menu:
@@ -11,29 +22,32 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: 3.12
+          python-version: '3.12'
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y poppler-utils
-          pip install requests beautifulsoup4 pdf2image PyGithub pdfplumber
+          pip install requests beautifulsoup4 pdf2image pdfplumber
 
       - name: Run update script
-        env:
-          GITHUB_TOKEN: ${{ secrets.MY_GITHUB_TOKEN }}
         run: |
-          python update_script.py
+          if [ "${{ github.event_name }}" = "push" ]; then
+            python update_script.py --local   # 직접 올린 PDF 파싱
+          else
+            python update_script.py           # 국회 홈페이지에서 최신 PDF 받기
+          fi
 
       - name: Commit and push updated files
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add weekly_menu.json weekly-menu.jpg
-          git commit -m "Update weekly menu files" || echo "No changes"
+          git add weekly_menu.json weekly-menu.jpg weekly_menu.pdf
+          git diff --cached --quiet && echo "변경 없음" && exit 0
+          git commit -m "Update weekly menu files"
           git push
