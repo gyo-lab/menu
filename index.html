@@ -1,252 +1,455 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#F3F5F9" />
+  <title>주간식단표</title>
   <link rel="icon" href="icon.png" type="image/png">
   <link rel="apple-touch-icon" href="icon.png">
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>주간식단표</title>
-  <link rel="stylesheet" type="text/css" href='https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css'>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
   <style>
-    @font-face {
-      font-family: 'GmarketSansBold';
-      src: url('https://fastly.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.1/GmarketSansBold.woff') format('woff');
-      font-weight: normal;
-      font-style: normal;
+    :root {
+      --bg: #F3F5F9;
+      --card: #FFFFFF;
+      --ink: #1E2535;       /* 남색 포인트 */
+      --text: #3A4252;
+      --sub: #8A93A3;
+      --faint: #C3C9D3;
+      --chip: #EEF1F6;
+      --blue: #3D6AF2;
+      --sat: #3D6AF2;
+      --sun: #E5484D;
+      --shadow: 0 2px 14px rgba(30, 37, 53, .06);
     }
+    * { box-sizing: border-box; }
     body {
-      font-family: 'Pretendard', Arial, Sans-serif;
-      background-color: #f7f9fc;
       margin: 0;
-      padding: 8px;
-      color: #333;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: 'Pretendard', -apple-system, 'Apple SD Gothic Neo', sans-serif;
+      font-feature-settings: "tnum";
+      -webkit-font-smoothing: antialiased;
     }
-    .container {
-      max-width: 800px;
-      margin: auto;
-      background: white;
-      padding: 30px;
-      border-radius: 12px;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+    button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
+    button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+    .page {
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+
+    /* ── 머리말 ── */
+    .top {
       position: relative;
+      text-align: center;
+      padding: 12px 0 24px;
     }
     h1 {
-      font-family: 'GmarketSansBold', Arial, Sans-serif;
-      text-align: center;
-      color: #0077cc;
-      margin-bottom: 10px;
+      margin: 0;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
     }
-    .toggle-switch {
-      position: absolute;
-      top: 20px;
-      right: 20px;
+    .range {
+      margin: 6px 0 0;
+      font-size: 14px;
+      color: var(--sub);
     }
-    .toggle-input {
-      display: none;
+    .card {
+      background: var(--card);
+      border-radius: 20px;
+      box-shadow: var(--shadow);
     }
-    .toggle-label {
-      width: 68px;
-      height: 30px;
-      background-color: #ccc;
-      border-radius: 15px;
-      position: relative;
+
+    /* ── 요일 줄 ── */
+    .calendar {
+      display: grid;
+      grid-template-columns: 24px 1fr 24px;
+      align-items: center;
+      gap: 2px;
+      margin-bottom: 20px;
+    }
+    .week-nav {
+      height: 44px;
+      border: 0;
+      background: none;
+      padding: 0;
+      font-size: 22px;
+      color: var(--sub);
+      cursor: pointer;
+    }
+    .week-nav:disabled { visibility: hidden; }
+    .days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .day {
+      width: 100%;
+      border: 0;
+      background: none;
+      padding: 0;
       cursor: pointer;
       display: flex;
+      flex-direction: column;
       align-items: center;
-      padding: 0 10px;
-      box-sizing: border-box;
-      font-size: 13px;
-      font-weight: bold;
-      color: white;
+      gap: 6px;
     }
-    .toggle-label::before {
-      content: '';
-      width: 26px;
-      height: 26px;
-      background-color: white;
+    .day .dow { font-size: 12px; color: var(--sub); }
+    .day .num {
+      width: 36px;
+      height: 36px;
+      display: grid;
+      place-items: center;
       border-radius: 50%;
-      position: absolute;
-      top: 2px;
-      left: 2px;
-      transition: transform 0.3s;
-      z-index: 1;
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--ink);
     }
-    .toggle-input:checked + .toggle-label::before {
-      transform: translateX(38px);
+    .day.sat .num { color: var(--sat); }
+    .day.sun .num, .day.holiday .num { color: var(--sun); }
+    .day.today .dow { color: var(--ink); font-weight: 700; }
+    .day[aria-current="date"] .num { background: var(--ink); color: #fff; }
+    .day:disabled { cursor: default; }
+    .day:disabled .num { color: var(--faint); }
+
+    /* ── 끼니 선택 ── */
+    .meals {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: #E6EAF0;
+      border-radius: 14px;
+      padding: 4px;
+      margin-bottom: 20px;
     }
-    .toggle-input:checked + .toggle-label {
-      background-color: #0077cc;
-    }
-    .toggle-text {
-      position: relative;
-      z-index: 2;
-      margin-left: auto;
-      transition: all 0.3s;
-    }
-    .toggle-input:checked + .toggle-label .toggle-text {
-      margin-left: 0;
-      margin-right: auto;
-    }
-    .date-navigation {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin: 20px 0;
-    }
-    button {
-      background-color: #0077cc;
-      color: white;
-      border: none;
-      padding: 10px 16px;
-      border-radius: 6px;
-      font-size: 14px;
-      cursor: pointer;
-    }
-    button:hover {
-      background-color: #005fa3;
-    } 
-    .date-title {
-      font-weight: bold;
-      font-size: 20px;
-      letter-spacing: 2px;
-    }
-    .restaurant {
-      margin-top: 24px;
-    }
-    .restaurant-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .restaurant h2 {
-      font-size: 20px;
-      color: #222;
-      margin-bottom: 6px;
-    }
-    .meal {
-      display: flex;
-      align-items: flex-start;
-      gap: 14px;
-      margin: 4px 0;
-      padding: 10px;
-      background-color: #f0f4f8;
-      border-radius: 6px;
-      white-space: pre-wrap;
-    }
-    .meal span {
-      flex: 0 0 60px;
-      font-weight: bold;
-      text-align: center;
-    }
-    .meal.gray {
-      color: #999;
-    }
-    .more-btn {
+    .meal-tab {
+      border: 0;
       background: none;
-      border: none;
-      color: #0077cc;
-      font-size: 14px;
-      cursor: pointer;
-      margin-left: auto;
-      position: relative;
-      top: 10px;
-    }
-    .more-btn:hover {
-      background: none;
-      color: #0077cc;
+      padding: 10px 0;
+      border-radius: 11px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--sub);
       cursor: pointer;
     }
-    #imageView {
-      display: none;
-      text-align: center;
+    .meal-tab[aria-selected="true"] {
+      background: var(--card);
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(30, 37, 53, .10);
     }
-    #imageView img {
-      max-width: 100%;
-      max-height: 90vh;
-      object-fit: contain;
+    .meal-tab:disabled { color: var(--faint); cursor: default; }
+
+    /* ── 공휴일·안내 ── */
+    .holiday-note {
+      display: inline-block;
+      margin: 0 0 12px 4px;
+      padding: 6px 12px;
       border-radius: 8px;
-      border: 1px solid #ccc;
-    }
-    .holiday-banner {
-      margin: 8px 0 4px;
-      padding: 12px;
-      background-color: #fff4e5;
-      color: #b35c00;
-      border-radius: 6px;
-      text-align: center;
-      font-weight: bold;
+      background: #FFE9EC;
+      color: #E0425E;
+      font-size: 14px;
+      font-weight: 700;
     }
     .notice {
-      margin: 24px 0;
-      padding: 20px;
-      background-color: #f0f4f8;
-      border-radius: 6px;
+      padding: 44px 20px;
       text-align: center;
-      color: #666;
-      line-height: 1.6;
+      color: var(--sub);
+      line-height: 1.7;
+      font-size: 15px;
+    }
+
+    /* ── 식당 카드 ── */
+    .list { display: grid; gap: 14px; }
+    .menu-card { padding: 22px 22px 20px; }
+    .menu-card .head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .menu-card h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .tag {
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #EEF2FE;
+      color: #4A67C9;
+    }
+    .menu-card[data-r="회관1식당"] .tag { background: #E9F6EF; color: #2F8A5B; }
+    .menu-card[data-r="도서관식당"] .tag { background: #F1EDFC; color: #6E56C9; }
+    .menu-card[data-r="박물관식당"] .tag { background: #FDF0E6; color: #C26A2B; }
+    .kcal {
+      margin-left: auto;
+      font-size: 13px;
+      color: var(--sub);
+    }
+
+    .main-dish {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.35;
+      word-break: keep-all;
+    }
+    .sides {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.75;
+      color: var(--text);
+      word-break: keep-all;
+    }
+    .menu-card.closed .main-dish { font-size: 15px; font-weight: 500; color: var(--sub); margin: 0; }
+
+    /* ── 원본 이미지 ── */
+    .link-btn {
+      display: block;
+      margin: 24px auto 0;
+      padding: 12px 20px;
+      border: 1px solid #DDE2EA;
+      border-radius: 12px;
+      background: var(--card);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .back-btn {
+      border: 0;
+      background: none;
+      padding: 4px 2px 14px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+    #imageView { display: none; }
+    .image-hint { margin: -6px 2px 12px; font-size: 13px; color: var(--sub); }
+    .image-card { padding: 8px; }
+    .image-card img { display: block; width: 100%; border-radius: 14px; }
+
+    @media (max-width: 360px) {
+      .day .num { width: 34px; height: 34px; font-size: 14px; }
+      .main-dish { font-size: 18px; }
     }
   </style>
 </head>
 <body>
-  <div class="container">
-    <h1>주간 식단표</h1>
-    <div class="toggle-switch">
-      <input type="checkbox" class="toggle-input" id="toggle" onchange="handleToggle(this)" />
-      <label class="toggle-label" for="toggle">
-        <span class="toggle-text" id="toggleText">TXT</span>
-      </label>
-    </div>
+  <div class="page">
+    <header class="top">
+      <h1>주간 식단표</h1>
+      <p class="range" id="range"></p>
+    </header>
 
     <div id="txtView">
-      <div class="date-navigation">
-        <button id="prevBtn" onclick="prevDate()">◀</button>
-        <div class="date-title" id="dateTitle"></div>
-        <button id="nextBtn" onclick="nextDate()">▶</button>
+      <nav class="calendar" aria-label="날짜 선택">
+        <button class="week-nav" id="prevWeek" type="button" aria-label="지난주">‹</button>
+        <ol class="days" id="days"></ol>
+        <button class="week-nav" id="nextWeek" type="button" aria-label="다음 주">›</button>
+      </nav>
+
+      <div class="meals" role="tablist" aria-label="끼니 선택" id="mealTabs">
+        <button class="meal-tab" role="tab" type="button" data-meal="아침">아침</button>
+        <button class="meal-tab" role="tab" type="button" data-meal="점심">점심</button>
+        <button class="meal-tab" role="tab" type="button" data-meal="저녁">저녁</button>
       </div>
-      <div id="menuContainer"></div>
+
+      <div id="menuContainer" aria-live="polite"></div>
+
+      <button class="link-btn" id="showImage" type="button">식단표 원본 보기</button>
     </div>
 
     <div id="imageView">
-      <img id="menuImage" src="" alt="주간 식단표 이미지" />
+      <button class="back-btn" id="showMenu" type="button">‹ 메뉴로 돌아가기</button>
+      <p class="image-hint">이미지를 누르면 크게 볼 수 있어요.</p>
+      <div class="card image-card">
+        <a id="menuImageLink" target="_blank" rel="noopener" title="새 창에서 크게 보기"><img id="menuImage" alt="주간 식단표 원본 이미지" /></a>
+      </div>
     </div>
   </div>
 
   <script>
-    let menuData = { days: {} };
+    const DOW = ["일", "월", "화", "수", "목", "금", "토"];
+    const PLACE = { "본관1식당": "본관", "회관1식당": "의원회관", "도서관식당": "도서관", "박물관식당": "박물관" };
+
+    let menuData = { days: {}, weeks: {} };
     let dayKeys = [];
-    let baseDate = new Date();
-    const shortWeekdayMap = ["일", "월", "화", "수", "목", "금", "토"];
-    const toggleStates = {};
+    let selected = new Date();
+    let meal = defaultMeal();
+    const todayKey = toKey(new Date());
+    const imageVersion = Date.now();
 
-    async function fetchMenuData() {
-      // 캐시 때문에 지난주 데이터가 보이지 않도록 매번 새로 받기
-      const response = await fetch(`weekly_menu.json?t=${Date.now()}`);
-      return await response.json();
+    // ── 날짜 도구 ──
+    function toKey(d) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     }
-
-    // 2026-12-02 형식 (브라우저 현지 시간 기준)
-    function toKey(dateObj) {
-      const y = dateObj.getFullYear();
-      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
-      const d = String(dateObj.getDate()).padStart(2, "0");
-      return `${y}-${m}-${d}`;
-    }
-
     function fromKey(key) {
       const [y, m, d] = key.split("-").map(Number);
       return new Date(y, m - 1, d);
     }
-
-    function getDisplayDate(dateObj) {
-      return `${dateObj.getMonth() + 1}/${dateObj.getDate()}(${shortWeekdayMap[dateObj.getDay()]})`;
+    function addDays(d, n) {
+      const r = new Date(d);
+      r.setDate(r.getDate() + n);
+      return r;
+    }
+    function mondayOf(d) {
+      return addDays(d, -((d.getDay() + 6) % 7));
+    }
+    function escapeHtml(t) {
+      return t.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
-    function escapeHtml(text) {
-      return text.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    // 지금 시각에 맞는 끼니
+    function defaultMeal() {
+      const h = new Date().getHours() + new Date().getMinutes() / 60;
+      if (h < 9) return "아침";
+      if (h < 14.5) return "점심";
+      return "저녁";
     }
 
-    // 보고 있는 날짜가 속한 주의 식단표 이미지 (없으면 가장 가까운 지난 주)
-    const imageVersion = Date.now();
+    // ── 데이터 해석 ──
+    function isOffDay(day) {
+      return day.weekday === "토요일" || day.weekday === "일요일" || !!day.holiday;
+    }
+    // 원래 그 끼니를 운영하지 않는 식당은 목록에서 뺀다
+    function serves(restaurant, time, offDay) {
+      if (offDay) return time === "점심";
+      if (restaurant === "도서관식당") return time !== "아침";
+      if (restaurant === "박물관식당") return time === "점심";
+      return true;
+    }
+    function parseMenu(text) {
+      let kcal = "";
+      const body = text.replace(/\s*\(([^()]*kcal)\)\s*$/i, (_, k) => { kcal = k; return ""; });
+      return { dishes: body.split(/\s*,\s*/).filter(Boolean), kcal };
+    }
+
+    // ── 그리기 ──
+    function render() {
+      const key = toKey(selected);
+      const monday = mondayOf(selected);
+      const day = menuData.days[key];
+
+      renderRange(monday);
+      renderWeek(monday, key);
+      renderMealTabs(day);
+      renderMenu(day, key);
+      updateImage(key);
+    }
+
+    function renderRange(monday) {
+      const sunday = addDays(monday, 6);
+      const f = d => `${d.getMonth() + 1}월 ${d.getDate()}일`;
+      document.getElementById("range").textContent = `${f(monday)} – ${f(sunday)}`;
+    }
+
+    function renderWeek(monday, selectedKey) {
+      const list = document.getElementById("days");
+      list.innerHTML = "";
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(monday, i);
+        const key = toKey(d);
+        const info = menuData.days[key];
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "day";
+        if (i === 5) btn.classList.add("sat");
+        if (i === 6) btn.classList.add("sun");
+        if (info?.holiday) btn.classList.add("holiday");
+        if (key === todayKey) btn.classList.add("today");
+        if (key === selectedKey) btn.setAttribute("aria-current", "date");
+        btn.disabled = !info;
+        btn.setAttribute("aria-label", `${d.getMonth() + 1}월 ${d.getDate()}일 ${DOW[d.getDay()]}요일${info?.holiday ? ", " + info.holiday : ""}`);
+        btn.innerHTML = `<span class="dow">${key === todayKey ? "오늘" : DOW[d.getDay()]}</span><span class="num">${d.getDate()}</span>`;
+        btn.onclick = () => { selected = d; render(); };
+        const li = document.createElement("li");
+        li.appendChild(btn);
+        list.appendChild(li);
+      }
+      const first = dayKeys[0], last = dayKeys[dayKeys.length - 1];
+      document.getElementById("prevWeek").disabled = !first || toKey(monday) <= first;
+      document.getElementById("nextWeek").disabled = !last || toKey(addDays(monday, 6)) >= last;
+    }
+
+    function renderMealTabs(day) {
+      const offDay = day ? isOffDay(day) : false;
+      if (offDay) meal = "점심";
+      document.querySelectorAll(".meal-tab").forEach(tab => {
+        const t = tab.dataset.meal;
+        tab.disabled = !day || (offDay && t !== "점심");
+        tab.setAttribute("aria-selected", String(t === meal));
+      });
+    }
+
+    function renderMenu(day, key) {
+      const box = document.getElementById("menuContainer");
+      box.innerHTML = "";
+
+      if (!day) {
+        const last = dayKeys[dayKeys.length - 1];
+        box.innerHTML = `<p class="notice">${!last || key > last
+          ? "이번 주 식단표가 아직 올라오지 않았어요.<br>올라오면 자동으로 반영돼요."
+          : "이 날은 식단 정보가 없어요."}</p>`;
+        return;
+      }
+
+      if (day.holiday) {
+        const h = document.createElement("p");
+        h.className = "holiday-note";
+        h.textContent = day.holiday;
+        box.appendChild(h);
+      }
+
+      const offDay = isOffDay(day);
+      const list = document.createElement("div");
+      list.className = "list";
+
+      for (const [restaurant, meals] of Object.entries(day.restaurants)) {
+        if (!serves(restaurant, meal, offDay)) continue;
+        const text = (meals[meal] || "").trim();
+        const closed = !text || text.replace(/\s/g, "").includes("영업을하지않습니다");
+        // 주말·공휴일에 쉬는 식당은 숨김
+        if (closed && offDay) continue;
+
+        const card = document.createElement("article");
+        card.className = "card menu-card" + (closed ? " closed" : "");
+        card.dataset.r = restaurant;
+
+        let kcalHtml = "", body;
+        if (closed) {
+          body = `<p class="main-dish">${day.holiday ? "쉬는 날이에요" : "영업하지 않아요"}</p>`;
+        } else {
+          const { dishes, kcal } = parseMenu(text);
+          const m = kcal.match(/^(.*?)(\d+)\s*kcal$/i);
+          if (m) kcalHtml = `<span class="kcal">${m[1] ? escapeHtml(m[1]) + " " : ""}${m[2]} kcal</span>`;
+          else if (kcal) kcalHtml = `<span class="kcal">${escapeHtml(kcal)}</span>`;
+          body = `<p class="main-dish">${escapeHtml(dishes[0] || "")}</p>`
+               + (dishes.length > 1 ? `<p class="sides">${dishes.slice(1).map(escapeHtml).join(", ")}</p>` : "");
+        }
+        card.innerHTML = `
+          <div class="head"><h2>${restaurant}</h2><span class="tag">${PLACE[restaurant] || ""}</span>${kcalHtml}</div>
+          ${body}`;
+        list.appendChild(card);
+      }
+
+      if (!list.children.length) {
+        box.innerHTML += `<p class="notice">${meal} 시간에 여는 식당이 없어요.</p>`;
+        return;
+      }
+      box.appendChild(list);
+    }
+
+    // 보고 있는 날짜가 속한 주의 원본 이미지
     function updateImage(key) {
       const weeks = Object.values(menuData.weeks || {}).filter(w => w.image).sort((a, b) => a.start.localeCompare(b.start));
       if (!weeks.length) return;
@@ -256,148 +459,52 @@
       const img = document.getElementById("menuImage");
       const src = `${week.image}?t=${imageVersion}`;
       if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+      document.getElementById("menuImageLink").href = src;
     }
 
-    function renderMenu() {
-      const key = toKey(baseDate);
-      updateImage(key);
-      const first = dayKeys[0];
-      const last = dayKeys[dayKeys.length - 1];
+    // ── 동작 ──
+    document.getElementById("mealTabs").addEventListener("click", e => {
+      const tab = e.target.closest(".meal-tab");
+      if (!tab || tab.disabled) return;
+      meal = tab.dataset.meal;
+      render();
+    });
 
-      document.getElementById("dateTitle").innerText = getDisplayDate(baseDate);
-      document.getElementById("prevBtn").style.visibility = first && key > first ? "visible" : "hidden";
-      document.getElementById("nextBtn").style.visibility = last && key < last ? "visible" : "hidden";
-
-      const container = document.getElementById("menuContainer");
-      container.innerHTML = "";
-
-      const day = menuData.days[key];
-      if (!day) {
-        const notice = document.createElement("div");
-        notice.className = "notice";
-        notice.innerHTML = key > last
-          ? "아직 이번 주 식단표가 올라오지 않았어요.<br>올라오는 대로 자동으로 업데이트돼요."
-          : "이 날짜의 식단 정보가 없어요.";
-        container.appendChild(notice);
-        return;
+    function jumpWeek(dir) {
+      const monday = mondayOf(selected);
+      const target = toKey(addDays(monday, dir * 7));
+      // 그 주에 데이터가 있으면 같은 요일, 없으면 가장 가까운 데이터 날짜로
+      const inWeek = dayKeys.filter(k => k >= target && k <= toKey(addDays(fromKey(target), 6)));
+      const same = toKey(addDays(selected, dir * 7));
+      if (inWeek.includes(same)) selected = fromKey(same);
+      else if (inWeek.length) selected = fromKey(dir > 0 ? inWeek[0] : inWeek[inWeek.length - 1]);
+      else {
+        const k = dir > 0 ? dayKeys.find(k => k > toKey(addDays(monday, 6))) : [...dayKeys].reverse().find(k => k < toKey(monday));
+        if (k) selected = fromKey(k);
       }
-
-      const offDay = day.weekday === "토요일" || day.weekday === "일요일" || !!day.holiday;
-
-      if (day.holiday) {
-        const banner = document.createElement("div");
-        banner.className = "holiday-banner";
-        banner.innerText = `🎌 ${day.holiday}`;
-        container.appendChild(banner);
-      }
-
-      for (const [restaurant, meals] of Object.entries(day.restaurants)) {
-        const visibleMeals = Object.entries(meals).filter(([time]) => !shouldHide(restaurant, day.weekday, time, offDay));
-        if (!visibleMeals.some(([, menu]) => menu)) continue;
-
-        const resDiv = document.createElement("div");
-        resDiv.className = "restaurant";
-
-        const headerDiv = document.createElement("div");
-        headerDiv.className = "restaurant-header";
-
-        const resTitle = document.createElement("h2");
-        resTitle.innerText = restaurant;
-        headerDiv.appendChild(resTitle);
-
-        const toggleKey = `${key}_${restaurant}`;
-        const hasToggle = visibleMeals.some(([time]) => time === "아침" || time === "저녁");
-
-        if (hasToggle) {
-          if (!(toggleKey in toggleStates)) toggleStates[toggleKey] = false;
-
-          const toggleBtn = document.createElement("button");
-          toggleBtn.className = "more-btn";
-          toggleBtn.innerText = toggleStates[toggleKey] ? "접기 -" : "더보기 +";
-          toggleBtn.onclick = () => {
-            toggleStates[toggleKey] = !toggleStates[toggleKey];
-            renderMenu();
-          };
-          headerDiv.appendChild(toggleBtn);
-        }
-
-        resDiv.appendChild(headerDiv);
-
-        for (const [time, menu] of visibleMeals) {
-          if ((time === "아침" || time === "저녁") && !toggleStates[toggleKey]) continue;
-
-          const mealDiv = document.createElement("div");
-          mealDiv.className = "meal";
-          const cleanMenu = menu?.trim();
-          if (!cleanMenu || cleanMenu.includes("영업을하지않습니다")) {
-            mealDiv.classList.add("gray");
-            mealDiv.innerHTML = `<span>${time}</span> <div>영업을 하지 않습니다</div>`;
-          } else {
-            mealDiv.innerHTML = `<span>${time}</span> <div>${formatMenu(cleanMenu)}</div>`;
-          }
-          resDiv.appendChild(mealDiv);
-        }
-
-        container.appendChild(resDiv);
-      }
+      render();
     }
+    document.getElementById("prevWeek").onclick = () => jumpWeek(-1);
+    document.getElementById("nextWeek").onclick = () => jumpWeek(1);
 
-    function formatMenu(menu) {
-      return escapeHtml(menu.replaceAll(/ *, */g, '\n').replaceAll(/ *\(/g, '\n('));
+    function setView(showImage) {
+      document.getElementById("txtView").style.display = showImage ? "none" : "block";
+      document.getElementById("imageView").style.display = showImage ? "block" : "none";
+      window.scrollTo(0, 0);
     }
-
-    // 주말·공휴일에는 모든 식당이 점심만 보이게
-    function shouldHide(restaurant, weekday, time, offDay) {
-      if (offDay) return time !== "점심";
-      if (restaurant === "도서관식당" && time === "아침") return true;
-      if (restaurant === "박물관식당" && time !== "점심") return true;
-      return false;
-    }
-
-    function prevDate() {
-      const last = dayKeys[dayKeys.length - 1];
-      // 식단이 없는 날짜에서 뒤로 가면 마지막 식단 날짜로 바로 이동
-      if (last && toKey(baseDate) > last) {
-        baseDate = fromKey(last);
-        renderMenu();
-        return;
-      }
-      baseDate.setDate(baseDate.getDate() - 1);
-      renderMenu();
-    }
-
-    function nextDate() {
-      baseDate.setDate(baseDate.getDate() + 1);
-      renderMenu();
-    }
-
-    function handleToggle(toggle) {
-      const txtView = document.getElementById("txtView");
-      const imgView = document.getElementById("imageView");
-      const toggleText = document.getElementById("toggleText");
-
-      if (toggle.checked) {
-        txtView.style.display = "none";
-        imgView.style.display = "block";
-        toggleText.innerText = "IMG";
-      } else {
-        txtView.style.display = "block";
-        imgView.style.display = "none";
-        toggleText.innerText = "TXT";
-      }
-    }
+    document.getElementById("showImage").onclick = () => setView(true);
+    document.getElementById("showMenu").onclick = () => setView(false);
 
     async function init() {
       try {
-        menuData = await fetchMenuData();
+        const res = await fetch(`weekly_menu.json?t=${Date.now()}`);
+        menuData = await res.json();
       } catch (e) {
-        menuData = { days: {} };
+        menuData = { days: {}, weeks: {} };
       }
       dayKeys = Object.keys(menuData.days || {}).sort();
-
-      // 오늘이 식단 주보다 앞이면 첫날부터 보여주기
-      if (dayKeys.length && toKey(baseDate) < dayKeys[0]) baseDate = fromKey(dayKeys[0]);
-      renderMenu();
+      if (dayKeys.length && todayKey < dayKeys[0]) selected = fromKey(dayKeys[0]);
+      render();
     }
 
     init();
