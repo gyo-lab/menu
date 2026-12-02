@@ -207,7 +207,7 @@
     </div>
 
     <div id="imageView">
-      <img id="menuImage" src="weekly-menu.jpg" alt="주간 식단표 이미지" />
+      <img id="menuImage" src="" alt="주간 식단표 이미지" />
     </div>
   </div>
 
@@ -245,8 +245,22 @@
       return text.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
+    // 보고 있는 날짜가 속한 주의 식단표 이미지 (없으면 가장 가까운 지난 주)
+    const imageVersion = Date.now();
+    function updateImage(key) {
+      const weeks = Object.values(menuData.weeks || {}).filter(w => w.image).sort((a, b) => a.start.localeCompare(b.start));
+      if (!weeks.length) return;
+      const week = weeks.find(w => w.start <= key && key <= w.end)
+        || [...weeks].reverse().find(w => w.start <= key)
+        || weeks[0];
+      const img = document.getElementById("menuImage");
+      const src = `${week.image}?t=${imageVersion}`;
+      if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+    }
+
     function renderMenu() {
       const key = toKey(baseDate);
+      updateImage(key);
       const first = dayKeys[0];
       const last = dayKeys[dayKeys.length - 1];
 
@@ -380,7 +394,6 @@
         menuData = { days: {} };
       }
       dayKeys = Object.keys(menuData.days || {}).sort();
-      document.getElementById("menuImage").src = `weekly-menu.jpg?t=${Date.now()}`;
 
       // 오늘이 식단 주보다 앞이면 첫날부터 보여주기
       if (dayKeys.length && toKey(baseDate) < dayKeys[0]) baseDate = fromKey(dayKeys[0]);

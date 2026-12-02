@@ -2,12 +2,13 @@
 주간식단표 자동 업데이트 스크립트
 
 사용법
-  python update_script.py           # 국회 홈페이지에서 최신 식단표 PDF를 받아 파싱
-  python update_script.py --local   # 저장소의 weekly_menu.pdf를 그대로 파싱 (수동 업로드용)
+  python update_script.py           # 국회 홈페이지에서 이번 주·다음 주 식단표 중 없는 것을 받아 추가
+  python update_script.py --local   # 저장소의 weekly_menu.pdf를 파싱해 추가 (수동 업로드용)
 
 결과물
-  weekly_menu.json  날짜(YYYY-MM-DD)별 식단 데이터
-  weekly-menu.jpg   PDF 첫 페이지 이미지
+  weekly_menu.json             날짜(YYYY-MM-DD)별 식단 데이터. 여러 주를 함께 보관하므로
+                               다음 주 식단표가 미리 올라와도 이번 주 메뉴가 사라지지 않는다.
+  weekly-menu-YYYY-MM-DD.jpg   주마다 PDF 첫 페이지 이미지 (파일명은 그 주 월요일 날짜)
 """
 import json
 import os
@@ -25,7 +26,7 @@ LIST_URL = (
 )
 PDF_PATH = "weekly_menu.pdf"
 OUTPUT_PATH = "weekly_menu.json"
-JPG_SAVE_PATH = "weekly-menu.jpg"
+LEGACY_JPG = "weekly-menu.jpg"  # 예전 단일 이미지 (자동 정리됨)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -57,8 +58,8 @@ def parse_title_range(title):
     return start, date(end_year, int(m2), int(d2))
 
 
-def find_latest_post(html):
-    """게시판 목록에서 가장 최근 주간식단표 글과 PDF 첨부파일 목록을 찾는다."""
+def find_posts(html):
+    """게시판 목록에서 주간식단표 글들과 각 글의 PDF 첨부파일 주소를 찾는다."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
@@ -66,7 +67,7 @@ def find_latest_post(html):
     if not container:
         raise RuntimeError("게시판 목록을 찾지 못했습니다. 사이트 구조가 바뀌었는지 확인하세요.")
 
-    posts = []
+    posts = {}
     for row in container.find_all("tr", recursive=False):
         subject = row.select_one("a.board_subject")
         if not subject:
@@ -75,7 +76,7 @@ def find_latest_post(html):
         if "주간식단표" not in title:
             continue
         week = parse_title_range(title)
-        if not week:
+        if not week or week[0] in posts:
             continue
 
         # 다운로드 링크 중 PDF만 (HWP 제외). 모바일용 중복 링크는 한 번만.
@@ -91,56 +92,122 @@ def find_latest_post(html):
                 _, menu_no, file_id, file_sn = m.groups()
                 pdfs.append(f"{SITE}/portal/cmmn/file/fileDown.do?menuNo={menu_no}&atchFileId={file_id}&fileSn={file_sn}")
         if pdfs:
-            posts.append({"title": title, "start": week[0], "end": week[1], "pdf_urls": pdfs})
+            posts[week[0]] = {"title": title, "start": week[0], "end": week[1], "pdf_urls": pdfs}
 
-    if not posts:
-        raise RuntimeError("PDF가 첨부된 주간식단표 글을 찾지 못했습니다.")
-    return max(posts, key=lambda p: p["start"])
+    return sorted(posts.values(), key=lambda p: p["start"])
 
 
-def download_latest_pdf():
+def crawl(store, today):
+    """이번 주와 앞으로의 주 식단표 중 아직 없는 것만 받아서 store에 추가한다."""
     import requests
 
     session = requests.Session()
     session.headers.update(HEADERS)
     res = session.get(LIST_URL, timeout=20)
     res.raise_for_status()
-    post = find_latest_post(res.text)
-    print(f"최신 글: {post['title']} (PDF {len(post['pdf_urls'])}개)")
 
-    # 이미 같은 주 데이터가 있으면 건너뛴다
-    current = load_existing_week()
-    if current == post["start"].isoformat():
-        print("이미 최신 식단입니다. 업데이트를 건너뜁니다.")
-        return False
+    targets = [p for p in find_posts(res.text) if p["end"] >= today]
+    if not targets:
+        print("이번 주 이후의 식단표 글이 아직 없습니다.")
+        return 0
 
-    # PDF가 여러 개면 식단표 표가 제대로 읽히는 첫 번째 파일을 쓴다
-    for url in post["pdf_urls"]:
-        r = session.get(url, timeout=30, headers={"Referer": LIST_URL})
-        if r.status_code != 200 or not r.content.startswith(b"%PDF"):
-            print(f"! PDF 다운로드 실패: {url} (HTTP {r.status_code})")
+    added = 0
+    for post in targets:
+        if post["start"].isoformat() in store["weeks"]:
+            print(f"이미 있음: {post['title']}")
             continue
-        tmp = PDF_PATH + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(r.content)
-        try:
-            parse_pdf(tmp)
-        except Exception as e:
-            print(f"! 식단표로 읽을 수 없는 PDF라 건너뜀: {e}")
-            os.remove(tmp)
-            continue
-        os.replace(tmp, PDF_PATH)
-        print(f"PDF 다운로드 완료: {url}")
-        return True
-    raise RuntimeError("식단표 PDF를 받지 못했습니다.")
+        print(f"새 식단표: {post['title']} (PDF {len(post['pdf_urls'])}개)")
+
+        # PDF가 여러 개면 식단표 표가 제대로 읽히는 첫 번째 파일을 쓴다
+        tmp = "weekly_menu_download.tmp.pdf"
+        for url in post["pdf_urls"]:
+            r = session.get(url, timeout=30, headers={"Referer": LIST_URL})
+            if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+                print(f"! PDF 다운로드 실패: {url} (HTTP {r.status_code})")
+                continue
+            with open(tmp, "wb") as f:
+                f.write(r.content)
+            try:
+                add_week(store, tmp)
+            except Exception as e:
+                print(f"! 식단표로 읽을 수 없는 PDF라 건너뜀: {e}")
+                continue
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            print(f"PDF 다운로드 완료: {url}")
+            added += 1
+            break
+        else:
+            raise RuntimeError(f"식단표 PDF를 받지 못했습니다: {post['title']}")
+    return added
 
 
-def load_existing_week():
+# ───────────────────────── 여러 주 보관 ─────────────────────────
+def load_store():
+    """weekly_menu.json을 읽는다. 예전 형식(한 주만 있는 파일)도 변환해서 읽는다."""
     try:
         with open(OUTPUT_PATH, encoding="utf-8") as f:
-            return json.load(f).get("week", {}).get("start")
+            data = json.load(f)
     except Exception:
-        return None
+        data = {}
+
+    weeks = data.get("weeks")
+    days = data.get("days") if isinstance(data.get("days"), dict) else {}
+    if weeks is None:
+        weeks = {}
+        old = data.get("week")
+        if old and days:
+            image = f"weekly-menu-{old['start']}.jpg"
+            if os.path.exists(LEGACY_JPG):
+                os.replace(LEGACY_JPG, image)
+            weeks[old["start"]] = {"start": old["start"], "end": old["end"],
+                                   "image": image if os.path.exists(image) else ""}
+        else:
+            days = {}  # 아주 예전 형식(요일 이름 키)은 버린다
+    return {"weeks": weeks, "days": days, "migrated": "weeks" not in data}
+
+
+def add_week(store, pdf_path):
+    """PDF 한 주를 파싱해 store에 넣고, 그 주의 이미지를 저장한다. 같은 주가 있으면 교체한다."""
+    data = parse_pdf(pdf_path)
+    start, end = data["week"]["start"], data["week"]["end"]
+
+    for key in [k for k in store["days"] if start <= k <= end]:
+        del store["days"][key]
+    store["days"].update(data["days"])
+
+    image = f"weekly-menu-{start}.jpg"
+    convert_pdf_to_jpg(pdf_path, image)
+    store["weeks"][start] = {"start": start, "end": end, "image": image}
+    print(f"식단 추가: {start} ~ {end}")
+
+
+def prune(store, today):
+    """끝난 지 일주일이 넘은 주는 지운다 (지난주까지는 남겨둠)."""
+    cutoff = (today - timedelta(days=7)).isoformat()
+    removed = 0
+    for start, week in list(store["weeks"].items()):
+        if week["end"] < cutoff:
+            for key in [k for k in store["days"] if start <= k <= week["end"]]:
+                del store["days"][key]
+            if week.get("image") and os.path.exists(week["image"]):
+                os.remove(week["image"])
+            del store["weeks"][start]
+            print(f"오래된 식단 삭제: {start} ~ {week['end']}")
+            removed += 1
+    return removed
+
+
+def save_store(store):
+    data = {
+        "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+        "weeks": dict(sorted(store["weeks"].items())),
+        "days": dict(sorted(store["days"].items())),
+    }
+    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    print(f"JSON 저장 완료: {OUTPUT_PATH} (보관 중인 주: {', '.join(data['weeks'])})")
 
 
 # ───────────────────────── PDF 파싱 ─────────────────────────
@@ -272,28 +339,39 @@ def parse_pdf(pdf_path):
     }
 
 
-def convert_pdf_to_jpg():
+def convert_pdf_to_jpg(pdf_path, jpg_path):
     from pdf2image import convert_from_path
 
-    images = convert_from_path(PDF_PATH, dpi=150)
+    images = convert_from_path(pdf_path, dpi=150)
     if images:
-        images[0].save(JPG_SAVE_PATH, "JPEG", quality=90)
-        print(f"JPG 저장 완료: {JPG_SAVE_PATH}")
+        images[0].save(jpg_path, "JPEG", quality=90)
+        print(f"JPG 저장 완료: {jpg_path}")
 
 
 def main():
-    local = "--local" in sys.argv
-    if not local:
-        if not download_latest_pdf():
-            return
-    elif not os.path.exists(PDF_PATH):
-        sys.exit(f"PDF 파일이 없습니다: {PDF_PATH}")
+    today = datetime.now(KST).date()
+    store = load_store()
 
-    data = parse_pdf(PDF_PATH)
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    print(f"JSON 저장 완료: {OUTPUT_PATH} ({data['week']['start']} ~ {data['week']['end']})")
-    convert_pdf_to_jpg()
+    if "--local" in sys.argv:
+        if not os.path.exists(PDF_PATH):
+            sys.exit(f"PDF 파일이 없습니다: {PDF_PATH}")
+        add_week(store, PDF_PATH)
+        changed = 1
+    else:
+        changed = crawl(store, today)
+
+    changed += prune(store, today)
+    if store.pop("migrated", False):  # 예전 형식 파일은 새 형식으로 꼭 다시 저장
+        changed += 1
+
+    if os.path.exists(LEGACY_JPG):  # 예전 단일 이미지 파일 정리
+        os.remove(LEGACY_JPG)
+        changed += 1
+
+    if changed:
+        save_store(store)
+    else:
+        print("변경 사항이 없습니다.")
 
 
 if __name__ == "__main__":
