@@ -167,6 +167,24 @@
       border-radius: 8px;
       border: 1px solid #ccc;
     }
+    .holiday-banner {
+      margin: 8px 0 4px;
+      padding: 12px;
+      background-color: #fff4e5;
+      color: #b35c00;
+      border-radius: 6px;
+      text-align: center;
+      font-weight: bold;
+    }
+    .notice {
+      margin: 24px 0;
+      padding: 20px;
+      background-color: #f0f4f8;
+      border-radius: 6px;
+      text-align: center;
+      color: #666;
+      line-height: 1.6;
+    }
   </style>
 </head>
 <body>
@@ -189,67 +207,96 @@
     </div>
 
     <div id="imageView">
-      <img src="weekly-menu.jpg" alt="주간 식단표 이미지" />
+      <img id="menuImage" src="weekly-menu.jpg" alt="주간 식단표 이미지" />
     </div>
   </div>
 
   <script>
-    let menuData = {};
+    let menuData = { days: {} };
+    let dayKeys = [];
     let baseDate = new Date();
-    const weekdayMap = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
     const shortWeekdayMap = ["일", "월", "화", "수", "목", "금", "토"];
     const toggleStates = {};
-  
+
     async function fetchMenuData() {
-      const response = await fetch("weekly_menu.json");
-      const data = await response.json();
-      return data;
+      // 캐시 때문에 지난주 데이터가 보이지 않도록 매번 새로 받기
+      const response = await fetch(`weekly_menu.json?t=${Date.now()}`);
+      return await response.json();
+    }
+
+    // 2026-12-02 형식 (브라우저 현지 시간 기준)
+    function toKey(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function fromKey(key) {
+      const [y, m, d] = key.split("-").map(Number);
+      return new Date(y, m - 1, d);
     }
 
     function getDisplayDate(dateObj) {
-      const month = dateObj.getMonth() + 1;
-      const day = dateObj.getDate();
-      const shortDayName = shortWeekdayMap[dateObj.getDay()];
-      return `${month}/${day}(${shortDayName})`;
+      return `${dateObj.getMonth() + 1}/${dateObj.getDate()}(${shortWeekdayMap[dateObj.getDay()]})`;
     }
 
-    function getMenuKey(dateObj) {
-      return weekdayMap[dateObj.getDay()];
+    function escapeHtml(text) {
+      return text.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
-  
+
     function renderMenu() {
-      const displayDate = getDisplayDate(baseDate);
-      const menuKey = getMenuKey(baseDate);
+      const key = toKey(baseDate);
+      const first = dayKeys[0];
+      const last = dayKeys[dayKeys.length - 1];
 
-      document.getElementById("dateTitle").innerText = displayDate;  
-      document.getElementById("prevBtn").style.visibility = baseDate.getDay() === 1 ? "hidden" : "visible";
-      document.getElementById("nextBtn").style.visibility = baseDate.getDay() === 0 ? "hidden" : "visible";
+      document.getElementById("dateTitle").innerText = getDisplayDate(baseDate);
+      document.getElementById("prevBtn").style.visibility = first && key > first ? "visible" : "hidden";
+      document.getElementById("nextBtn").style.visibility = last && key < last ? "visible" : "hidden";
 
       const container = document.getElementById("menuContainer");
       container.innerHTML = "";
-  
-      const dailyData = menuData[menuKey];
-      if (!dailyData) return;
-            for (const [restaurant, meals] of Object.entries(dailyData)) {
-        const hasVisibleMeal = Object.entries(meals).some(([time, menu]) => !shouldHide(restaurant, menuKey, time) && menu);
-        if (!hasVisibleMeal) continue;
-  
+
+      const day = menuData.days[key];
+      if (!day) {
+        const notice = document.createElement("div");
+        notice.className = "notice";
+        notice.innerHTML = key > last
+          ? "아직 이번 주 식단표가 올라오지 않았어요.<br>올라오는 대로 자동으로 업데이트돼요."
+          : "이 날짜의 식단 정보가 없어요.";
+        container.appendChild(notice);
+        return;
+      }
+
+      const offDay = day.weekday === "토요일" || day.weekday === "일요일" || !!day.holiday;
+
+      if (day.holiday) {
+        const banner = document.createElement("div");
+        banner.className = "holiday-banner";
+        banner.innerText = `🎌 ${day.holiday}`;
+        container.appendChild(banner);
+      }
+
+      for (const [restaurant, meals] of Object.entries(day.restaurants)) {
+        const visibleMeals = Object.entries(meals).filter(([time]) => !shouldHide(restaurant, day.weekday, time, offDay));
+        if (!visibleMeals.some(([, menu]) => menu)) continue;
+
         const resDiv = document.createElement("div");
         resDiv.className = "restaurant";
-  
+
         const headerDiv = document.createElement("div");
         headerDiv.className = "restaurant-header";
-  
+
         const resTitle = document.createElement("h2");
         resTitle.innerText = restaurant;
         headerDiv.appendChild(resTitle);
-  
-        const hasToggle = meals["아침"] || meals["저녁"];
-  
+
+        const toggleKey = `${key}_${restaurant}`;
+        const hasToggle = visibleMeals.some(([time]) => time === "아침" || time === "저녁");
+
         if (hasToggle) {
-          const toggleKey = `${menuKey}_${restaurant}`;
           if (!(toggleKey in toggleStates)) toggleStates[toggleKey] = false;
-  
+
           const toggleBtn = document.createElement("button");
           toggleBtn.className = "more-btn";
           toggleBtn.innerText = toggleStates[toggleKey] ? "접기 -" : "더보기 +";
@@ -259,12 +306,10 @@
           };
           headerDiv.appendChild(toggleBtn);
         }
-  
+
         resDiv.appendChild(headerDiv);
 
-        for (const [time, menu] of Object.entries(meals)) {
-          const toggleKey = `${menuKey}_${restaurant}`;
-          if (shouldHide(restaurant, menuKey, time)) continue;
+        for (const [time, menu] of visibleMeals) {
           if ((time === "아침" || time === "저녁") && !toggleStates[toggleKey]) continue;
 
           const mealDiv = document.createElement("div");
@@ -278,42 +323,45 @@
           }
           resDiv.appendChild(mealDiv);
         }
-  
+
         container.appendChild(resDiv);
       }
     }
-    
+
     function formatMenu(menu) {
-      return menu.replaceAll(/ *, */g, '\n').replaceAll(/ *\(/g, '\n(');
+      return escapeHtml(menu.replaceAll(/ *, */g, '\n').replaceAll(/ *\(/g, '\n('));
     }
-  
-    function shouldHide(restaurant, date, time) {
-      const weekend = ["토요일", "일요일"].includes(date);
-      const weekday = ["월요일", "화요일", "수요일", "목요일", "금요일"].includes(date);
-      if (restaurant === "도서관식당") {
-        if ((weekday && time === "아침") || (weekend && time !== "점심")) return true;
-      }
+
+    // 주말·공휴일에는 모든 식당이 점심만 보이게
+    function shouldHide(restaurant, weekday, time, offDay) {
+      if (offDay) return time !== "점심";
+      if (restaurant === "도서관식당" && time === "아침") return true;
       if (restaurant === "박물관식당" && time !== "점심") return true;
-      if (["본관1식당", "회관1식당"].includes(restaurant) && weekend && time !== "점심") return true;
       return false;
     }
-  
+
     function prevDate() {
+      const last = dayKeys[dayKeys.length - 1];
+      // 식단이 없는 날짜에서 뒤로 가면 마지막 식단 날짜로 바로 이동
+      if (last && toKey(baseDate) > last) {
+        baseDate = fromKey(last);
+        renderMenu();
+        return;
+      }
       baseDate.setDate(baseDate.getDate() - 1);
       renderMenu();
     }
-  
+
     function nextDate() {
       baseDate.setDate(baseDate.getDate() + 1);
       renderMenu();
-      
     }
-  
+
     function handleToggle(toggle) {
       const txtView = document.getElementById("txtView");
       const imgView = document.getElementById("imageView");
       const toggleText = document.getElementById("toggleText");
-    
+
       if (toggle.checked) {
         txtView.style.display = "none";
         imgView.style.display = "block";
@@ -324,9 +372,18 @@
         toggleText.innerText = "TXT";
       }
     }
-  
+
     async function init() {
-      menuData = await fetchMenuData();
+      try {
+        menuData = await fetchMenuData();
+      } catch (e) {
+        menuData = { days: {} };
+      }
+      dayKeys = Object.keys(menuData.days || {}).sort();
+      document.getElementById("menuImage").src = `weekly-menu.jpg?t=${Date.now()}`;
+
+      // 오늘이 식단 주보다 앞이면 첫날부터 보여주기
+      if (dayKeys.length && toKey(baseDate) < dayKeys[0]) baseDate = fromKey(dayKeys[0]);
       renderMenu();
     }
 

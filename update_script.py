@@ -1,201 +1,300 @@
-import os
-# import requests
-# from bs4 import BeautifulSoup
-from pdf2image import convert_from_path
-# from datetime import datetime, timedelta
-import pdfplumber
+"""
+주간식단표 자동 업데이트 스크립트
+
+사용법
+  python update_script.py           # 국회 홈페이지에서 최신 식단표 PDF를 받아 파싱
+  python update_script.py --local   # 저장소의 weekly_menu.pdf를 그대로 파싱 (수동 업로드용)
+
+결과물
+  weekly_menu.json  날짜(YYYY-MM-DD)별 식단 데이터
+  weekly-menu.jpg   PDF 첫 페이지 이미지
+"""
 import json
+import os
 import re
-# from github import Github
-# from github.GithubException import UnknownObjectException
+import sys
+from datetime import date, datetime, timedelta, timezone
 
-# 설정
-BASE_URL = "https://assembly.go.kr/portal/bbs/B0000054/list.do?pageIndex=1&menuNo=600100&sdate=&edate=&searchDtGbn=c0&pageUnit=10&pageIndex=1&cl1Cd=AN01"
-PDF_PATH = "weekly_menu.pdf"  # PDF 파일 경로
-OUTPUT_PATH = "weekly_menu.json"  # 저장할 JSON 파일 경로
-JPG_SAVE_PATH = "weekly-menu.jpg"  # 저장할 JPG 파일 경로
+import pdfplumber
 
-# 식당별 열 인덱스 정의 (0-based index)
-restaurant_columns = {
-    "본관1식당": 1,
-    "회관1식당": 4,
-    "도서관식당": 9,
-    "박물관식당": 10,
+# ───────────────────────── 설정 ─────────────────────────
+SITE = "https://assembly.go.kr"
+LIST_URL = (
+    f"{SITE}/portal/bbs/B0000054/list.do?pageIndex=1&menuNo=600100"
+    "&sdate=&edate=&searchDtGbn=c0&pageUnit=10&cl1Cd=AN01"
+)
+PDF_PATH = "weekly_menu.pdf"
+OUTPUT_PATH = "weekly_menu.json"
+JPG_SAVE_PATH = "weekly-menu.jpg"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-# 요일별 기준 행 인덱스 정의
-weekday_rows = {
-    "월요일": 3,
-    "화요일": 6,
-    "수요일": 9,
-    "목요일": 12,
-    "금요일": 15,
-    "토요일": 18,
-    "일요일": 19,
-}
+# 표 머리글에서 이 글자를 찾아 식당 열 위치를 정한다 (열 번호를 고정하지 않음)
+RESTAURANTS = ["본관1식당", "회관1식당", "도서관식당", "박물관식당"]
 
-def find_latest_pdf_url():
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Connection": "keep-alive"
-    }
+WEEKDAYS = ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"]
+WEEKDAY_CHARS = "월화수목금토일"
 
-    ### 운영시 verify=False 삭제
-    response = requests.get(BASE_URL, headers=headers, timeout=10)
-    soup = BeautifulSoup(response.text, "html.parser")
+# 이 식당들은 평일에 아침/점심/저녁 3줄, 나머지는 점심(위 두 줄 병합)/저녁
+THREE_MEAL_RESTAURANTS = {"본관1식당", "회관1식당"}
 
-    # 날짜 계산: 수집일 기준 6일 전부터 당일까지
-    today = datetime.now()
-    six_days_ago = today - timedelta(days=6)
-    print(f"오늘: {today}, 6일 전: {six_days_ago}")
+KST = timezone(timedelta(hours=9))
 
-    # 게시물 리스트 파싱 (제목, 작성일, 다운로드 컬럼 추출)
-    div_container = soup.find("div", class_="board01 pr td_center board-added")
-    if not div_container:
-        print("! 게시판 컨테이너를 찾을 수 없습니다. 구조 변경 여부 확인 필요")
+
+# ───────────────────────── 크롤링 ─────────────────────────
+def parse_title_range(title):
+    """'주간식단표(2026. 11. 30. ~ 12. 6.)' → (date(2026,11,30), date(2026,12,6))"""
+    m = re.search(r"(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*~\s*(?:(\d{4})\.\s*)?(\d{1,2})\.\s*(\d{1,2})", title)
+    if not m:
         return None
-    tbody = div_container.find("tbody")
-    if not tbody:
-        print("! tbody를 찾을 수 없습니다. HTML 구조 변경 여부 확인 필요")
-        return None
-    rows = tbody.find_all("tr") if tbody else []
+    y1, m1, d1, y2, m2, d2 = m.groups()
+    start = date(int(y1), int(m1), int(d1))
+    end_year = int(y2) if y2 else (start.year + 1 if int(m2) < start.month else start.year)
+    return start, date(end_year, int(m2), int(d2))
 
-    for row in rows:
-        columns = row.find_all("td")   # <td> 태그로 열 가져오기
-        if len(columns) >= 7:   # 다운로드 열 포함 최소 7개 확인
-            title = columns[2].find("a").text.strip()   # 제목 컬럼에서 <a> 태그의 텍스트 추출
-            date_text = columns[4].text.strip()   # 작성일 컬럼
-            download_column = columns[6]  # 다운로드 컬럼
 
-            # 날짜 확인
-            try:
-                post_date = datetime.strptime(date_text, "%Y-%m-%d")
-                print(f"게시물 날짜 파싱 성공: {post_date}")
-                if six_days_ago <= post_date <= today and "주간식단표" in title:
-                    # onclick 속성 찾기
-                    link = download_column.find("a", onclick=True)
-                    print(f"Title: {title}, Date: {date_text}, Download Link Tag: {link}")
-                    
-                    if link:
-                        onclick_content = link["onclick"]
-                        print(f"onclick content: {onclick_content}")
+def find_latest_post(html):
+    """게시판 목록에서 가장 최근 주간식단표 글과 PDF 첨부파일 목록을 찾는다."""
+    from bs4 import BeautifulSoup
 
-                        # gfn_atchFileDownload 함수 파싱
-                        match = re.search(r"gfn_atchFileDownload\('([^']*)', '([^']*)', '([^']*)', '([^']*)'\)", onclick_content)
-                        if match:
-                            portal, menu_no, file_id, file_sn = match.groups()
+    soup = BeautifulSoup(html, "html.parser")
+    container = soup.select_one("div.board01.board-added tbody") or soup.select_one("div.board01 tbody")
+    if not container:
+        raise RuntimeError("게시판 목록을 찾지 못했습니다. 사이트 구조가 바뀌었는지 확인하세요.")
 
-                            # URL 구성
-                            base_url = "https://assembly.go.kr"
-                            pdf_url = f"{base_url}/portal/cmmn/file/fileDown.do?menuNo={menu_no}&atchFileId={file_id}&fileSn={file_sn}&historyBackUrl=https%3A%2F%2Fassembly.go.kr%2Fportal%2Fbbs%2FB0000054%2Flist.do%3FpageIndex%3D1%26menuNo%3D600100%26sdate%3D%26edate%3D%26searchDtGbn%3Dc0%26pageUnit%3D10%26pageIndex%3D1%26cl1Cd%3DAN01"
-                            print(f"PDF URL: {pdf_url}")
-                            return pdf_url
-                    
-            except ValueError:
+    posts = []
+    for row in container.find_all("tr", recursive=False):
+        subject = row.select_one("a.board_subject")
+        if not subject:
+            continue
+        title = " ".join(subject.get_text().split())
+        if "주간식단표" not in title:
+            continue
+        week = parse_title_range(title)
+        if not week:
+            continue
+
+        # 다운로드 링크 중 PDF만 (HWP 제외). 모바일용 중복 링크는 한 번만.
+        pdfs, seen = [], set()
+        for a in row.find_all("a", onclick=True):
+            m = re.search(r"gfn_atchFileDownload\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'", a["onclick"])
+            if not m:
                 continue
-    return None
+            label = " ".join((a.get("title") or a.get_text()).split()).lower()
+            key = (m.group(3), m.group(4))
+            if ".pdf" in label and key not in seen:
+                seen.add(key)
+                _, menu_no, file_id, file_sn = m.groups()
+                pdfs.append(f"{SITE}/portal/cmmn/file/fileDown.do?menuNo={menu_no}&atchFileId={file_id}&fileSn={file_sn}")
+        if pdfs:
+            posts.append({"title": title, "start": week[0], "end": week[1], "pdf_urls": pdfs})
 
-def download_pdf(pdf_url):
-    """PDF 파일 다운로드"""
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Connection": "keep-alive",
-        "Referer": BASE_URL,
-        "Accept": "application/pdf,application/octet-stream,*/*"
-    }
-    response = requests.get(pdf_url, headers=headers, stream=True, timeout=10)
-    if response.status_code == 200:
-        with open(PDF_PATH, "wb") as pdf_file:
-          pdf_file.write(response.content)
-        print(f"PDF 다운로드 완료: {PDF_PATH}")
-    else:
-        print(f"PDF 다운로드 실패: {response.status_code}")
+    if not posts:
+        raise RuntimeError("PDF가 첨부된 주간식단표 글을 찾지 못했습니다.")
+    return max(posts, key=lambda p: p["start"])
 
-def convert_pdf_to_jpg():
-    """PDF를 JPG로 변환"""
-    images = convert_from_path(PDF_PATH)
-    if images:
-        images[0].save(JPG_SAVE_PATH, "JPEG")   # 첫 페이지를 JPG로 저장
-        print(f"JPG 저장 완료: {JPG_SAVE_PATH}")
+
+def download_latest_pdf():
+    import requests
+
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    res = session.get(LIST_URL, timeout=20)
+    res.raise_for_status()
+    post = find_latest_post(res.text)
+    print(f"최신 글: {post['title']} (PDF {len(post['pdf_urls'])}개)")
+
+    # 이미 같은 주 데이터가 있으면 건너뛴다
+    current = load_existing_week()
+    if current == post["start"].isoformat():
+        print("이미 최신 식단입니다. 업데이트를 건너뜁니다.")
+        return False
+
+    # PDF가 여러 개면 식단표 표가 제대로 읽히는 첫 번째 파일을 쓴다
+    for url in post["pdf_urls"]:
+        r = session.get(url, timeout=30, headers={"Referer": LIST_URL})
+        if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+            print(f"! PDF 다운로드 실패: {url} (HTTP {r.status_code})")
+            continue
+        tmp = PDF_PATH + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(r.content)
+        try:
+            parse_pdf(tmp)
+        except Exception as e:
+            print(f"! 식단표로 읽을 수 없는 PDF라 건너뜀: {e}")
+            os.remove(tmp)
+            continue
+        os.replace(tmp, PDF_PATH)
+        print(f"PDF 다운로드 완료: {url}")
+        return True
+    raise RuntimeError("식단표 PDF를 받지 못했습니다.")
+
+
+def load_existing_week():
+    try:
+        with open(OUTPUT_PATH, encoding="utf-8") as f:
+            return json.load(f).get("week", {}).get("start")
+    except Exception:
+        return None
+
+
+# ───────────────────────── PDF 파싱 ─────────────────────────
+def squash(text):
+    return re.sub(r"\s+", "", text or "")
+
 
 def clean_menu_text(text):
-    """메뉴 텍스트 전처리: 줄바꿈 → 쉼표, 공백 정리, kcal 괄호 처리"""
+    """줄바꿈 → 쉼표, 공백 제거, kcal은 괄호로 뒤에 붙인다."""
     if not text:
         return ""
-
-    # 줄바꿈을 쉼표로 변경하고 항목별로 분리
-    items = re.split(r'[\n/]', text.strip())
-    cleaned_items = []
-    kcal_part = ""
-
-    for item in items:
-        item_no_space = re.sub(r'\s+', '', item)
-        # kcal 항목 따로 분리
-        if "kcal" in item_no_space:
-            kcal_part = f"({item_no_space})"
+    items, kcal = [], ""
+    for item in re.split(r"[\n/]", text.strip()):
+        item = squash(item)
+        if not item:
+            continue
+        if "kcal" in item.lower():
+            kcal = f"({item})"
         else:
-            cleaned_items.append(item_no_space)
+            items.append(item)
+    return ", ".join(items) + (f" {kcal}" if kcal else "")
 
-    return ", ".join(cleaned_items) + (f" {kcal_part}" if kcal_part else "")
 
-def parse_pdf_to_json(pdf_path: str, output_path: str):
+HOLIDAY_RE = re.compile(r"공휴일|연휴|휴무|휴관|\(\d{1,2}\.\d{1,2}\)|\(\d{1,2}\.\d{1,2}~")
+
+
+def is_holiday_text(text):
+    t = squash(text)
+    return bool(t) and bool(HOLIDAY_RE.search(t)) and "kcal" not in t
+
+
+def read_week_range(page):
+    """머리글 '2026. 11. 30. ~ 2026. 12. 6.' 에서 주 시작/끝 날짜를 읽는다."""
+    text = page.dedupe_chars().extract_text() or ""
+    rng = parse_title_range(text)
+    if not rng:
+        raise ValueError("PDF 머리글에서 날짜 범위를 찾지 못했습니다.")
+    return rng
+
+
+def find_restaurant_columns(table):
+    cols = {}
+    for row in table[:3]:
+        for i, cell in enumerate(row):
+            name = squash(cell)
+            for r in RESTAURANTS:
+                if r in name and r not in cols:
+                    cols[r] = i
+    missing = [r for r in RESTAURANTS if r not in cols]
+    if missing:
+        raise ValueError(f"표에서 식당 열을 찾지 못했습니다: {missing}")
+    return {r: cols[r] for r in RESTAURANTS}  # 화면에 보일 순서 고정
+
+
+def split_day_blocks(table):
+    """맨 왼쪽 열에 '11.30(월)', '2(수)' 같은 글자가 있는 행부터 다음 요일 전까지를 하루로 묶는다."""
+    blocks, current = [], None
+    for row in table:
+        label = squash(row[0])
+        m = re.search(r"\(([월화수목금토일])\)", label)
+        if m:
+            current = {"weekday_idx": WEEKDAY_CHARS.index(m.group(1)), "rows": [row]}
+            blocks.append(current)
+        elif current is not None:
+            current["rows"].append(row)
+    return blocks
+
+
+def cell(rows, r, c):
+    return rows[r][c] if r < len(rows) and c < len(rows[r]) and rows[r][c] else ""
+
+
+def parse_day(block, cols):
+    rows = block["rows"]
+    weekend = block["weekday_idx"] >= 5
+
+    # 공휴일: 그 날 첫 행에 '대체공휴일(10.5)', '추석연휴' 같은 글자가 있는지
+    holiday = next((squash(c) for c in rows[0][1:] if is_holiday_text(c)), "")
+
+    meals = {}
+    for name, c in cols.items():
+        if holiday or weekend:
+            # 주말·공휴일은 점심 한 끼만 (영업하는 식당만 메뉴가 있음)
+            lunch = cell(rows, 0, c)
+            if is_holiday_text(lunch):
+                lunch = ""
+            meals[name] = {"아침": "", "점심": clean_menu_text(lunch), "저녁": ""}
+        elif name in THREE_MEAL_RESTAURANTS:
+            meals[name] = {
+                "아침": clean_menu_text(cell(rows, 0, c)),
+                "점심": clean_menu_text(cell(rows, 1, c)),
+                "저녁": clean_menu_text(cell(rows, 2, c)),
+            }
+        else:
+            meals[name] = {
+                "아침": "",
+                "점심": clean_menu_text(cell(rows, 0, c)),
+                "저녁": clean_menu_text(cell(rows, 2, c)),
+            }
+    return holiday, meals
+
+
+def parse_pdf(pdf_path):
     with pdfplumber.open(pdf_path) as pdf:
-        table = pdf.pages[0].extract_table()  # 첫 페이지에서 표 데이터 추출
-        menu_data = {}  # 최종 JSON 데이터를 담을 딕셔너리
+        page = pdf.pages[0]
+        start, end = read_week_range(page)
+        table = page.extract_table()
+    if not table:
+        raise ValueError("PDF에서 표를 찾지 못했습니다.")
 
-        for weekday, base_row in weekday_rows.items():
-            menu_data[weekday] = {}  # 각 요일별 데이터 초기화
+    cols = find_restaurant_columns(table)
+    blocks = split_day_blocks(table)
+    if len(blocks) < 5:
+        raise ValueError(f"요일 구간이 {len(blocks)}개만 발견되었습니다.")
 
-            for restaurant, col_index in restaurant_columns.items():
-                menu_data[weekday][restaurant] = {}  # 식당별 데이터 초기화
+    days = {}
+    for block in blocks:
+        d = start + timedelta(days=block["weekday_idx"])
+        holiday, meals = parse_day(block, cols)
+        days[d.isoformat()] = {
+            "weekday": WEEKDAYS[block["weekday_idx"]],
+            "holiday": holiday,
+            "restaurants": meals,
+        }
+    return {
+        "week": {"start": start.isoformat(), "end": end.isoformat()},
+        "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+        "days": days,
+    }
 
-                try:
-                    # 토요일, 일요일은 점심만 제공됨
-                    if weekday in ["토요일", "일요일"]:
-                        lunch_cell = table[base_row][col_index] if base_row < len(table) else ""
-                        menu_data[weekday][restaurant]["아침"] = ""
-                        menu_data[weekday][restaurant]["점심"] = clean_menu_text(lunch_cell)
-                        menu_data[weekday][restaurant]["저녁"] = ""
 
-                    # 도서관식당, 박물관식당은 아침 없음
-                    elif restaurant in ["도서관식당", "박물관식당"]:
-                        lunch_cell = table[base_row][col_index] if base_row < len(table) else ""
-                        dinner_cell = table[base_row + 2][col_index] if base_row + 2 < len(table) else ""
-                        menu_data[weekday][restaurant]["아침"] = ""
-                        menu_data[weekday][restaurant]["점심"] = clean_menu_text(lunch_cell)
-                        menu_data[weekday][restaurant]["저녁"] = clean_menu_text(dinner_cell)
+def convert_pdf_to_jpg():
+    from pdf2image import convert_from_path
 
-                    # 일반 식당: 아침, 점심, 저녁 제공
-                    else:
-                        breakfast_cell = table[base_row][col_index] if base_row < len(table) else ""
-                        lunch_cell = table[base_row + 1][col_index] if base_row + 1 < len(table) else ""
-                        dinner_cell = table[base_row + 2][col_index] if base_row + 2 < len(table) else ""
-                        menu_data[weekday][restaurant]["아침"] = clean_menu_text(breakfast_cell)
-                        menu_data[weekday][restaurant]["점심"] = clean_menu_text(lunch_cell)
-                        menu_data[weekday][restaurant]["저녁"] = clean_menu_text(dinner_cell)
-                except Exception as e:
-                    print(f"Error parsing {weekday} - {restaurant}: {e}")
-                    menu_data[weekday][restaurant] = {"아침": "", "점심": "", "저녁": ""}
+    images = convert_from_path(PDF_PATH, dpi=150)
+    if images:
+        images[0].save(JPG_SAVE_PATH, "JPEG", quality=90)
+        print(f"JPG 저장 완료: {JPG_SAVE_PATH}")
 
-    # JSON 파일로 저장
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(menu_data, f, ensure_ascii=False, indent=2)
-    print(f"JSON 저장 완료: {output_path}")
 
 def main():
-    """PDF는 수동 업로드 전제"""
-    if not os.path.exists(PDF_PATH):
-        print(f"PDF 파일이 존재하지 않습니다: {PDF_PATH}")
-        return
-    print("PDF 파일 확인 완료")
+    local = "--local" in sys.argv
+    if not local:
+        if not download_latest_pdf():
+            return
+    elif not os.path.exists(PDF_PATH):
+        sys.exit(f"PDF 파일이 없습니다: {PDF_PATH}")
+
+    data = parse_pdf(PDF_PATH)
+    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    print(f"JSON 저장 완료: {OUTPUT_PATH} ({data['week']['start']} ~ {data['week']['end']})")
     convert_pdf_to_jpg()
-    parse_pdf_to_json(PDF_PATH, OUTPUT_PATH)
+
 
 if __name__ == "__main__":
     main()
-
-
-
