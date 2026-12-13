@@ -47,15 +47,33 @@ KST = timezone(timedelta(hours=9))
 
 
 # ───────────────────────── 크롤링 ─────────────────────────
+def normalize_dates(text):
+    """'2026년 12월 14일(월) ~ 12월 20일(일)', '2026-12-14~2026-12-20' 같은 표기를 '2026.12.14~12.20' 꼴로 맞춘다."""
+    t = re.sub(r"\(\s*[월화수목금토일]\s*\)", "", text)        # (월) 같은 요일 제거
+    t = re.sub(r"\s*년\s*|\s*월\s*", ".", t)                     # 년·월 → 점
+    t = re.sub(r"(\d)\s*일", r"\1", t)                             # 14일 → 14
+    t = re.sub(r"[－–—〜～∼]", "~", t)                               # 여러 물결·대시 → ~
+    t = re.sub(r"(\d)\s*[-/]\s*(\d)", r"\1.\2", t)                   # 12-14, 12/14 → 12.14
+    t = re.sub(r"(?<=\d)\s*\.\s*(?=\d)", ".", t)                     # '2026. 12. 14' → '2026.12.14'
+    return t
+
+
 def parse_title_range(title):
-    """'주간식단표(2026. 11. 30. ~ 12. 6.)' → (date(2026,11,30), date(2026,12,6))"""
-    m = re.search(r"(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*~\s*(?:(\d{4})\.\s*)?(\d{1,2})\.\s*(\d{1,2})", title)
+    """'주간식단표(2026. 11. 30. ~ 12. 6.)' 등 → (date(2026,11,30), date(2026,12,6))"""
+    t = normalize_dates(title)
+    m = re.search(r"(\d{4})\.(\d{1,2})\.(\d{1,2})\.?\s*~\s*(?:(\d{4})\.)?(\d{1,2})\.(\d{1,2})", t)
     if not m:
         return None
     y1, m1, d1, y2, m2, d2 = m.groups()
-    start = date(int(y1), int(m1), int(d1))
-    end_year = int(y2) if y2 else (start.year + 1 if int(m2) < start.month else start.year)
-    return start, date(end_year, int(m2), int(d2))
+    try:
+        start = date(int(y1), int(m1), int(d1))
+        end_year = int(y2) if y2 else (start.year + 1 if int(m2) < start.month else start.year)
+        end = date(end_year, int(m2), int(d2))
+    except ValueError:
+        return None
+    if not (0 <= (end - start).days <= 13):
+        return None
+    return start, end
 
 
 def find_posts(html):
@@ -128,7 +146,7 @@ def crawl(store, today):
             with open(tmp, "wb") as f:
                 f.write(r.content)
             try:
-                add_week(store, tmp)
+                add_week(store, tmp, (post["start"], post["end"]))
             except Exception as e:
                 print(f"! 식단표로 읽을 수 없는 PDF라 건너뜀: {e}")
                 continue
@@ -168,9 +186,9 @@ def load_store():
     return {"weeks": weeks, "days": days, "migrated": "weeks" not in data}
 
 
-def add_week(store, pdf_path):
+def add_week(store, pdf_path, fallback_range=None):
     """PDF 한 주를 파싱해 store에 넣고, 그 주의 이미지를 저장한다. 같은 주가 있으면 교체한다."""
-    data = parse_pdf(pdf_path)
+    data = parse_pdf(pdf_path, fallback_range)
     start, end = data["week"]["start"], data["week"]["end"]
 
     for key in [k for k in store["days"] if start <= k <= end]:
@@ -241,11 +259,10 @@ def is_holiday_text(text):
 
 def read_week_range(page):
     """머리글 '2026. 11. 30. ~ 2026. 12. 6.' 에서 주 시작/끝 날짜를 읽는다."""
-    text = page.dedupe_chars().extract_text() or ""
-    rng = parse_title_range(text)
-    if not rng:
-        raise ValueError("PDF 머리글에서 날짜 범위를 찾지 못했습니다.")
-    return rng
+    # 글씨를 진하게 보이려고 같은 글자를 겹쳐 찍은 PDF가 있어 글꼴·색이 달라도 겹친 글자는 하나로 합친다
+    text = page.dedupe_chars(tolerance=1, extra_attrs=[]).extract_text() or ""
+    # 글자마다 띄어 쓴 머리글('2 0 2 6 . 1 2 . 1 4 .')도 읽도록 공백을 지운 버전도 시도
+    return parse_title_range(text) or parse_title_range(re.sub(r"\s+", "", text))
 
 
 def find_restaurant_columns(table):
@@ -310,10 +327,33 @@ def parse_day(block, cols):
     return holiday, meals
 
 
-def parse_pdf(pdf_path):
+def week_from_table(blocks, today=None):
+    """표 맨 왼쪽 '12.14(월)' 같은 칸에서 그 주 월요일을 계산한다."""
+    today = today or datetime.now(KST).date()
+    for block in blocks:
+        m = re.search(r"(\d{1,2})\.(\d{1,2})", normalize_dates(squash(block["rows"][0][0])))
+        if not m:
+            continue
+        month, day = int(m.group(1)), int(m.group(2))
+        # 연도는 오늘과 가장 가까운 쪽으로 (12월에 1월 식단을 읽는 경우 대비)
+        candidates = []
+        for y in (today.year - 1, today.year, today.year + 1):
+            try:
+                candidates.append(date(y, month, day))
+            except ValueError:
+                pass
+        if not candidates:
+            continue
+        d = min(candidates, key=lambda c: abs((c - today).days))
+        start = d - timedelta(days=block["weekday_idx"])
+        return start, start + timedelta(days=6)
+    return None
+
+
+def parse_pdf(pdf_path, fallback_range=None):
     with pdfplumber.open(pdf_path) as pdf:
         page = pdf.pages[0]
-        start, end = read_week_range(page)
+        header_range = read_week_range(page)
         table = page.extract_table()
     if not table:
         raise ValueError("PDF에서 표를 찾지 못했습니다.")
@@ -322,6 +362,13 @@ def parse_pdf(pdf_path):
     blocks = split_day_blocks(table)
     if len(blocks) < 5:
         raise ValueError(f"요일 구간이 {len(blocks)}개만 발견되었습니다.")
+
+    week = header_range or fallback_range or week_from_table(blocks)
+    if not week:
+        raise ValueError("PDF 머리글, 게시글 제목, 표 어디에서도 날짜를 찾지 못했습니다.")
+    if not header_range:
+        print(f"! PDF 머리글에서 날짜를 못 읽어 {'게시글 제목' if fallback_range else '표의 날짜 칸'}의 날짜를 씁니다.")
+    start, end = week
 
     days = {}
     for block in blocks:
