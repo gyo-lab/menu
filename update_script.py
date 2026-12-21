@@ -252,9 +252,22 @@ def clean_menu_text(text):
 HOLIDAY_RE = re.compile(r"공휴일|연휴|휴무|휴관|\(\d{1,2}\.\d{1,2}\)|\(\d{1,2}\.\d{1,2}~")
 
 
+# 칸에 공휴일 이름만 짧게 적힌 경우 (메뉴 이름과 헷갈리지 않게 짧은 칸에만 적용)
+HOLIDAY_NAMES = re.compile(r"성탄절|크리스마스|신정|설날|추석|삼일절|어린이날|현충일|광복절|개천절|한글날|"
+                           r"석가탄신일|부처님오신날|대체공휴일|선거일|임시공휴일")
+
+
 def is_holiday_text(text):
     t = squash(text)
-    return bool(t) and bool(HOLIDAY_RE.search(t)) and "kcal" not in t
+    if not t or "kcal" in t.lower():
+        return False
+    if HOLIDAY_RE.search(t):
+        return True
+    return len(t) <= 12 and not re.search(r"[/&,]", t) and bool(HOLIDAY_NAMES.search(t))
+
+
+def is_closed_text(text):
+    return "영업을하지않습니다" in squash(text)
 
 
 def read_week_range(page):
@@ -302,15 +315,20 @@ def parse_day(block, cols):
     weekend = block["weekday_idx"] >= 5
 
     # 공휴일: 그 날 첫 행에 '대체공휴일(10.5)', '추석연휴' 같은 글자가 있는지
-    holiday = next((squash(c) for c in rows[0][1:] if is_holiday_text(c)), "")
+    # 가장 자세한 표기를 쓴다 (예: '성탄절'보다 '성탄절(12.25)')
+    holiday = max((squash(c) for c in rows[0][1:] if is_holiday_text(c)), key=len, default="")
 
     meals = {}
     for name, c in cols.items():
         if holiday or weekend:
-            # 주말·공휴일은 점심 한 끼만 (영업하는 식당만 메뉴가 있음)
-            lunch = cell(rows, 0, c)
-            if is_holiday_text(lunch):
-                lunch = ""
+            # 주말·공휴일은 한 끼만. 그날 칸 중 공휴일 이름·휴무 문구가 아닌 진짜 메뉴를 찾는다.
+            # (성탄절처럼 '성탄절 / 메뉴 / 영업을 하지 않습니다' 세 줄로 나온 경우 대비)
+            cells = [cell(rows, r, c) for r in range(len(rows))]
+            menus = [x for x in cells if squash(x) and not is_holiday_text(x) and not is_closed_text(x)]
+            if menus:
+                lunch = next((x for x in menus if "kcal" in x.lower()), menus[0])
+            else:
+                lunch = next((x for x in cells if is_closed_text(x)), "")
             meals[name] = {"아침": "", "점심": clean_menu_text(lunch), "저녁": ""}
         elif name in THREE_MEAL_RESTAURANTS:
             meals[name] = {
